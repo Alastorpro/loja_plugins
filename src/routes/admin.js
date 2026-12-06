@@ -3,12 +3,78 @@ const router = express.Router();
 const multer = require('multer');
 const path = require('path');
 const fs = require('fs');
+const os = require('os');
 const { v4: uuidv4 } = require('uuid');
+const AdmZip = require('adm-zip');
+const { createExtractorFromFile } = require('unrar-promise');
 
 const store = require('../data/store');
 const { prepareSource } = require('../services/compiler');
 
 const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || 'admin';
+
+function isSafeExtractPath(baseDir, entryName) {
+  const base = path.resolve(baseDir);
+  const target = path.resolve(baseDir, entryName);
+  return target === base || target.startsWith(base + path.sep);
+}
+
+function walkFiles(dir, out = []) {
+  if (!fs.existsSync(dir)) return out;
+  for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
+    const full = path.join(dir, ent.name);
+    if (ent.isDirectory()) walkFiles(full, out);
+    else if (ent.isFile()) out.push(full);
+  }
+  return out;
+}
+
+function pickMainSma(files, pkgBase) {
+  const smas = files.filter((f) => f.toLowerCase().endsWith('.sma'));
+  if (!smas.length) return null;
+  const base = (pkgBase || '').toLowerCase();
+  const exact = smas.find((f) => path.basename(f, '.sma').toLowerCase() === base);
+  if (exact) return exact;
+  const root = smas.find((f) => !path.relative(path.dirname(f), f).includes(path.sep) && path.dirname(f));
+  // prefer shortest path (closest to root)
+  smas.sort((a, b) => a.split(path.sep).length - b.split(path.sep).length || a.length - b.length);
+  return smas[0];
+}
+
+async function extractPluginPackage(pkgPath, outDir) {
+  if (!fs.existsSync(outDir)) fs.mkdirSync(outDir, { recursive: true });
+  const ext = path.extname(pkgPath).toLowerCase();
+  if (ext === '.zip') {
+    const zip = new AdmZip(pkgPath);
+    for (const entry of zip.getEntries()) {
+      const name = entry.entryName.replace(/\\/g, '/');
+      if (!name || name.endsWith('/')) continue;
+      if (!isSafeExtractPath(outDir, name)) throw new Error('Pacote contém caminho inválido.');
+      const dest = path.resolve(outDir, name);
+      fs.mkdirSync(path.dirname(dest), { recursive: true });
+      fs.writeFileSync(dest, entry.getData());
+    }
+  } else if (ext === '.rar') {
+    const extractor = await createExtractorFromFile({ filepath: pkgPath, targetPath: outDir });
+    const extracted = await extractor.extract();
+    const files = [...extracted.files].map((f) => (f && f.fileHeader ? f.fileHeader.name : '')).filter(Boolean);
+    for (const name of files) {
+      const norm = String(name).replace(/\\/g, '/');
+      if (!isSafeExtractPath(outDir, norm)) {
+        try { fs.rmSync(outDir, { recursive: true, force: true }); } catch (e) {}
+        throw new Error('Pacote contém caminho inválido.');
+      }
+    }
+  } else {
+    throw new Error('Pacote inválido. Envie .zip ou .rar.');
+  }
+  const files = walkFiles(outDir);
+  return {
+    sma: pickMainSma(files, path.basename(pkgPath, ext)),
+    amxxs: files.filter((f) => f.toLowerCase().endsWith('.amxx')),
+    files
+  };
+}
 
 // ===== Upload de .sma e/ou .amxx pronto =====
 const upload = multer({
@@ -26,9 +92,15 @@ const upload = multer({
     const ext = path.extname(file.originalname).toLowerCase();
     if (file.fieldname === 'sma' && ext !== '.sma') return cb(new Error('O arquivo .sma deve ter extensão .sma.'));
     if (file.fieldname === 'amxx' && ext !== '.amxx') return cb(new Error('O arquivo .amxx deve ter extensão .amxx.'));
+    if (file.fieldname === 'package' && !['.zip', '.rar'].includes(ext)) return cb(new Error('O pacote deve ser .zip ou .rar.'));
     cb(null, true);
   }
-}).fields([{ name: 'sma', maxCount: 1 }, { name: 'amxx', maxCount: 1 }, { name: 'extras', maxCount: 10 }]);
+}).fields([
+  { name: 'sma', maxCount: 1 },
+  { name: 'amxx', maxCount: 1 },
+  { name: 'package', maxCount: 1 },
+  { name: 'extras', maxCount: 10 }
+]);
 
 function requireAuth(req, res, next) {
   if (req.session.isAdmin) return next();
@@ -112,10 +184,35 @@ router.post('/plugins', requireAuth, (req, res) => {
       return res.render('admin', await adminData({ error: 'Nome e preço são obrigatórios.' }));
     }
     const files = req.files || {};
-    const sma = (files['sma'] && keepOriginalNames(files['sma'])[0]) || null;
-    const amxx = (files['amxx'] && keepOriginalNames(files['amxx'])[0]) || null;
+    const smaFile = (files['sma'] && keepOriginalNames(files['sma'])[0]) || null;
+    const amxxFile = (files['amxx'] && keepOriginalNames(files['amxx'])[0]) || null;
     const extrasPaths = keepOriginalNames(files['extras'] || []);
+    const packageFile = (files['package'] && keepOriginalNames(files['package'])[0]) || null;
+
+    // Package (.zip/.rar) pode trazer sma/amxx/extras. Campo "sma" também aceita zip/rar por conveniência.
+    let smaPath = smaFile && path.extname(smaFile).toLowerCase() === '.sma' ? smaFile : null;
+    let amxxPath = amxxFile || null;
+    let extraFiles = extrasPaths.slice();
+    const packageCandidates = [];
+    if (packageFile) packageCandidates.push(packageFile);
+    if (smaFile && ['.zip', '.rar'].includes(path.extname(smaFile).toLowerCase())) packageCandidates.push(smaFile);
+
     try {
+      for (const pkg of packageCandidates) {
+        const extracted = await extractPluginPackage(pkg);
+        if (!smaPath && extracted.sma) smaPath = extracted.sma;
+        if (!amxxPath && extracted.amxx) amxxPath = extracted.amxx;
+        if (extracted.extraFiles && extracted.extraFiles.length) {
+          extraFiles = extraFiles.concat(extracted.extraFiles);
+        }
+      }
+      // dedupe extras
+      extraFiles = Array.from(new Set(extraFiles.map(f => path.resolve(f))));
+
+      if (!smaPath && !amxxPath) {
+        return res.render('admin', await adminData({ error: 'Envie um .sma, um .amxx pronto ou um pacote .zip/.rar contendo o plugin.' }));
+      }
+
       await store.addPlugin({
         name,
         description,
@@ -123,9 +220,9 @@ router.post('/plugins', requireAuth, (req, res) => {
         price,
         customTag: usesCustomTag,
         downloadName: (req.body.downloadName || '').trim(),
-        sourceFile: sma,
-        amxxFile: amxx,
-        extraFiles: extrasPaths
+        sourceFile: smaPath,
+        amxxFile: amxxPath,
+        extraFiles
       });
     } catch (e) {
       console.error('[Admin] Falha ao salvar plugin:', e.message);

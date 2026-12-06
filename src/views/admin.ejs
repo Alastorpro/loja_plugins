@@ -73,15 +73,19 @@
       </label>
       <label>Arquivo .sma (base)
         <input type="file" name="sma" accept=".sma">
-        <span class="muted small">O sistema troca a tag neste arquivo e compila.</span>
+        <span class="muted small">O sistema troca a tag neste arquivo e compila (quando tag personalizada estiver ativa).</span>
       </label>
       <label>Arquivo .amxx pronto (opcional)
         <input type="file" name="amxx" accept=".amxx">
         <span class="muted small">Se enviar o .amxx pronto, o cliente recebe <strong>exatamente este arquivo</strong>, sem tag nem edição. (Sem .amxx, o plugin usa o .sma com tag.)</span>
       </label>
+      <label>Pacote .zip ou .rar (opcional)
+        <input type="file" name="package" accept=".zip,.rar">
+        <span class="muted small">Você pode enviar um pacote <code>.zip</code> ou <code>.rar</code> com o plugin. O sistema extrai automaticamente o <code>.sma</code> e/ou o <code>.amxx</code> (e também pode incluir arquivos extras como <code>.mdl/.spr/.wav/.cfg</code>).</span>
+      </label>
       <label>Arquivos extras (opcional — entregues junto)
-        <input type="file" name="extras" accept=".amxx" multiple>
-        <span class="muted small">Um ou mais <code>.amxx</code> que acompanham a compra (ex: pacote de plugins, mapa, CFG). Todos os arquivos aparecem no download do cliente.</span>
+        <input type="file" name="extras" accept=".amxx,.mdl,.spr,.wav,.mp3,.tga,.bmp,.txt,.cfg,.ini" multiple>
+        <span class="muted small">Arquivos que acompanham a compra (ex.: módulos <code>.amxx</code>, models, sprites, sons, cfg). Todos aparecem no download do cliente.</span>
       </label>
       <button type="submit" class="btn-primary">Cadastrar plugin</button>
     </form>
