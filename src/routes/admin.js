@@ -40,42 +40,6 @@ function pickMainSma(files, pkgBase) {
   return smas[0];
 }
 
-async function extractPluginPackage(pkgPath, outDir) {
-  if (!fs.existsSync(outDir)) fs.mkdirSync(outDir, { recursive: true });
-  const ext = path.extname(pkgPath).toLowerCase();
-  if (ext === '.zip') {
-    const zip = new AdmZip(pkgPath);
-    for (const entry of zip.getEntries()) {
-      const name = entry.entryName.replace(/\\/g, '/');
-      if (!name || name.endsWith('/')) continue;
-      if (!isSafeExtractPath(outDir, name)) throw new Error('Pacote contém caminho inválido.');
-      const dest = path.resolve(outDir, name);
-      fs.mkdirSync(path.dirname(dest), { recursive: true });
-      fs.writeFileSync(dest, entry.getData());
-    }
-  } else if (ext === '.rar') {
-    const extractor = await createExtractorFromFile({ filepath: pkgPath, targetPath: outDir });
-    const extracted = await extractor.extract();
-    const files = [...extracted.files].map((f) => (f && f.fileHeader ? f.fileHeader.name : '')).filter(Boolean);
-    for (const name of files) {
-      const norm = String(name).replace(/\\/g, '/');
-      if (!isSafeExtractPath(outDir, norm)) {
-        try { fs.rmSync(outDir, { recursive: true, force: true }); } catch (e) {}
-        throw new Error('Pacote contém caminho inválido.');
-      }
-    }
-  } else {
-    throw new Error('Pacote inválido. Envie .zip ou .rar.');
-  }
-  const files = walkFiles(outDir);
-  return {
-    sma: pickMainSma(files, path.basename(pkgPath, ext)),
-    amxxs: files.filter((f) => f.toLowerCase().endsWith('.amxx')),
-    files
-  };
-}
-
-// ===== Upload de .sma e/ou .amxx pronto =====
 async function extractRar(archivePath, destDir) {
   const { createExtractorFromData } = require('node-unrar-js');
   const data = fs.readFileSync(archivePath);
@@ -96,17 +60,34 @@ async function extractRar(archivePath, destDir) {
   }
 }
 
-async function extractPluginPackage(archivePath, destDir) {
-  const ext = path.extname(archivePath).toLowerCase();
+async function extractPluginPackage(pkgPath, destDir) {
+  if (!fs.existsSync(destDir)) fs.mkdirSync(destDir, { recursive: true });
+  const ext = path.extname(pkgPath).toLowerCase();
   if (ext === '.zip') {
-    const zip = new AdmZip(archivePath);
+    const zip = new AdmZip(pkgPath);
     zip.extractAllTo(destDir, true);
   } else if (ext === '.rar') {
-    await extractRar(archivePath, destDir);
+    await extractRar(pkgPath, destDir);
   } else {
-    throw new Error('Formato de pacote n?o suportado.');
+    throw new Error('Pacote inv?lido. Envie .zip ou .rar.');
   }
-  return walkFiles(destDir).filter((p) => fs.statSync(p).isFile());
+  const files = walkFiles(destDir).filter((p) => fs.statSync(p).isFile());
+  const sma = pickMainSma(files, path.basename(pkgPath, ext));
+  const amxxs = files.filter((f) => f.toLowerCase().endsWith('.amxx'));
+  let amxx = null;
+  if (amxxs.length) {
+    if (sma) {
+      const smaBase = path.basename(sma, '.sma').toLowerCase();
+      amxx = amxxs.find((f) => path.basename(f, '.amxx').toLowerCase() === smaBase) || amxxs[0];
+    } else {
+      amxx = amxxs[0];
+    }
+  }
+  const extraFiles = files.filter((f) => {
+    const l = f.toLowerCase();
+    return !l.endsWith('.sma') && !l.endsWith('.amxx');
+  });
+  return { sma, amxx, extraFiles, files };
 }
 
 const upload = multer({
@@ -229,9 +210,13 @@ router.post('/plugins', requireAuth, (req, res) => {
     if (packageFile) packageCandidates.push(packageFile);
     if (smaFile && ['.zip', '.rar'].includes(path.extname(smaFile).toLowerCase())) packageCandidates.push(smaFile);
 
+    const tmpDirs = [];
     try {
       for (const pkg of packageCandidates) {
-        const extracted = await extractPluginPackage(pkg);
+        const tmpDir = path.join(os.tmpdir(), 'cs16-pkg-' + Date.now() + '-' + Math.random().toString(16).slice(2));
+        fs.mkdirSync(tmpDir, { recursive: true });
+        tmpDirs.push(tmpDir);
+        const extracted = await extractPluginPackage(pkg, tmpDir);
         if (!smaPath && extracted.sma) smaPath = extracted.sma;
         if (!amxxPath && extracted.amxx) amxxPath = extracted.amxx;
         if (extracted.extraFiles && extracted.extraFiles.length) {
@@ -257,9 +242,12 @@ router.post('/plugins', requireAuth, (req, res) => {
         extraFiles
       });
     } catch (e) {
+      for (const d of tmpDirs) { try { fs.rmSync(d, { recursive: true, force: true }); } catch (_) {} }
       console.error('[Admin] Falha ao salvar plugin:', e.message);
       return res.render('admin', await adminData({ error: 'Falha ao salvar o plugin: ' + e.message }));
     }
+    // store.addPlugin copia os buffers e remove os arquivos; limpamos dirs tempor?rios restantes
+    for (const d of tmpDirs) { try { fs.rmSync(d, { recursive: true, force: true }); } catch (_) {} }
     res.redirect('/admin#plugins');
   });
 });
