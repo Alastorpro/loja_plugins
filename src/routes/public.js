@@ -322,13 +322,21 @@ router.get('/download-gratis/:pluginId/:file', async (req, res) => {
 // Página inicial - lista de plugins
 router.get('/', async (req, res) => {
   let plugins = await getPublicPlugins();
-  // Esconde plugins que ainda não têm .amxx (evita compra quebrada)
+  // Esconde plugins que ainda não têm .amxx (evita compra quebrada).
+  // Aceita: delivery/.data copiado, amxx materializado do banco (SOURCES_DIR) ou caminho salvo.
   const DELIVERY_DIR = path.join(DATA_DIR, 'delivery');
+  const SOURCES_DIR = path.join(DATA_DIR, 'sources');
   plugins = (plugins || []).filter((p) => {
     if (p.isFree) return true; // grátis aparece mesmo sem amxx (usa freeFiles)
-    if (!p.amxxPath) return false;
-    const base = path.basename(String(p.amxxPath));
-    return fs.existsSync(path.join(DELIVERY_DIR, base));
+    const candidates = [
+      p.amxxFile,
+      p.amxxPath ? path.join(DELIVERY_DIR, path.basename(String(p.amxxPath))) : null,
+      p.amxxPath && path.isAbsolute(String(p.amxxPath)) ? String(p.amxxPath) : null,
+      p.id ? path.join(SOURCES_DIR, `${p.id}.amxx`) : null
+    ].filter(Boolean);
+    return candidates.some((f) => {
+      try { return fs.existsSync(f); } catch { return false; }
+    });
   });
   res.render('index', { plugins });
 });
