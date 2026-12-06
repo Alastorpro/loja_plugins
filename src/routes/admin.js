@@ -6,7 +6,6 @@ const fs = require('fs');
 const os = require('os');
 const { v4: uuidv4 } = require('uuid');
 const AdmZip = require('adm-zip');
-const { createExtractorFromFile } = require('unrar-promise');
 
 const store = require('../data/store');
 const { prepareSource } = require('../services/compiler');
@@ -77,6 +76,39 @@ async function extractPluginPackage(pkgPath, outDir) {
 }
 
 // ===== Upload de .sma e/ou .amxx pronto =====
+async function extractRar(archivePath, destDir) {
+  const { createExtractorFromData } = require('node-unrar-js');
+  const data = fs.readFileSync(archivePath);
+  const extractor = await createExtractorFromData({ data: Uint8Array.from(data).buffer });
+  const extracted = extractor.extract();
+  const files = [...extracted.files];
+  for (const file of files) {
+    if (file.fileHeader.flags.directory) continue;
+    const name = String(file.fileHeader.name || '').replace(/\\/g, '/');
+    if (!name || name.endsWith('/')) continue;
+    const dest = path.resolve(destDir, name);
+    if (!isSafeExtractPath(destDir, dest)) {
+      throw new Error('Arquivo inv?lido no pacote (path traversal).');
+    }
+    fs.mkdirSync(path.dirname(dest), { recursive: true });
+    const content = file.extraction ? Buffer.from(file.extraction) : Buffer.alloc(0);
+    fs.writeFileSync(dest, content);
+  }
+}
+
+async function extractPluginPackage(archivePath, destDir) {
+  const ext = path.extname(archivePath).toLowerCase();
+  if (ext === '.zip') {
+    const zip = new AdmZip(archivePath);
+    zip.extractAllTo(destDir, true);
+  } else if (ext === '.rar') {
+    await extractRar(archivePath, destDir);
+  } else {
+    throw new Error('Formato de pacote n?o suportado.');
+  }
+  return walkFiles(destDir).filter((p) => fs.statSync(p).isFile());
+}
+
 const upload = multer({
   storage: multer.diskStorage({
     destination: (req, file, cb) => {
