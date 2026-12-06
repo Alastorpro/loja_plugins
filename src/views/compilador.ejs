@@ -2,28 +2,34 @@
 <main class="container page narrow">
   <section class="card">
     <h1>Compilar plugin online</h1>
-    <p class="desc">Envie seu arquivo <code>.sma</code> e receba o <code>.amxx</code> compilado na hora. Se o plugin usar includes customizados (<code>.inc</code>), envie-os também.</p>
+    <p class="desc">Envie seu arquivo <code>.sma</code> (ou um pacote <code>.zip</code>/<code>.rar</code> com o source) e receba o <code>.amxx</code> compilado na hora. Se o plugin usar includes customizados (<code>.inc</code>), envie-os tambem ou inclua no pacote.</p>
 
     <% if (error) { %>
       <div class="alert error"><%= error %></div>
     <% } %>
     <% if (success) { %>
       <div class="alert success"><%= success %>
-        <% if (downloadUrl) { %>
+        <% if (typeof downloadUrl !== 'undefined' && downloadUrl) { %>
           <p style="margin-top:8px"><a href="<%= downloadUrl %>" class="btn-primary">Baixar .amxx</a></p>
         <% } %>
       </div>
     <% } %>
 
-    <form action="/compilador" method="POST" enctype="multipart/form-data" class="form">
+        <form action="/compilador" method="POST" enctype="multipart/form-data" class="form">
       <label>
         Arquivo .sma
-        <input type="file" name="sma" accept=".sma" required>
+        <input type="file" name="sma" accept=".sma">
+        <span class="muted small">Envie o .sma principal (ou use um pacote .zip/.rar abaixo).</span>
       </label>
       <label>
-        Includes customizados (.inc) — opcional
+        Pacote .zip ou .rar (opcional)
+        <input type="file" name="archive" accept=".zip,.rar">
+        <span class="muted small">Se o plugin vier em pacote, envie o .zip/.rar aqui. O compilador extrai o .sma e os .inc automaticamente.</span>
+      </label>
+      <label>
+        Includes customizados (.inc) - opcional
         <input type="file" name="incs" accept=".inc" multiple>
-        <span class="muted small">Envie os .inc que faltam para compilar (fakemeta, cstrike, etc.).</span>
+        <span class="muted small">Envie os .inc que faltam para compilar (alem dos que ja estiverem no pacote).</span>
       </label>
       <button type="submit" class="btn-primary full">Compilar agora</button>
     </form>
