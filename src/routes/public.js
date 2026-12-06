@@ -330,7 +330,7 @@ router.get('/', async (req, res) => {
     const base = path.basename(String(p.amxxPath));
     return fs.existsSync(path.join(DELIVERY_DIR, base));
   });
-  res.render('home', { plugins });
+  res.render('index', { plugins });
 });
 
 // Página de compra de um plugin
